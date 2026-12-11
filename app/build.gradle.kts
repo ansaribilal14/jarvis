@@ -17,7 +17,12 @@ android {
         targetSdk = 34
         versionCode = 18
         versionName = "2.3.0"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        ndk {
+            // arm64-v8a is what phones use; x86_64 is here because an arm64-only APK
+            // refuses to install on Chromebooks and every x86 Android device
+            // (INSTALL_FAILED_NO_MATCHING_ABIS). The extra native libs cost a few MB.
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
     }
 
     externalNativeBuild {
