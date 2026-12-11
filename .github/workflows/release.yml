@@ -48,6 +48,21 @@ jobs:
           JARVIS_KS_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
+      # The APK must be signed with the JARVIS release key. Anything else, including the
+      # debug key, fails here rather than reaching a release.
+      - name: Verify the signing certificate
+        run: |
+          APK="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK" > certs.txt
+          if grep -qi "cn=android debug" certs.txt; then
+            echo "::error::release APK is signed with the debug key"; exit 1
+          fi
+          WANT="$(echo "56:45:03:EB:3D:FC:44:CB:60:AE:DC:60:47:DE:FD:3B:C0:8F:3A:93:64:35:5A:D8:9D:CA:84:0E:23:01:64:3A" | tr -d ':' | tr 'A-Z' 'a-z')"
+          GOT="$(grep -oiE 'certificate SHA-256 digest: [0-9a-f]+' certs.txt | head -1 | awk '{print tolower($NF)}')"
+          echo "want $WANT"; echo "got  $GOT"
+          [ "$WANT" = "$GOT" ] || { echo "::error::release APK is not signed with the JARVIS release key"; cat certs.txt; exit 1; }
+
       - name: Prepare artifacts (APK + SHA-256)
         run: |
           cp app/build/outputs/apk/release/*.apk jarvis-release.apk
@@ -90,3 +105,49 @@ jobs:
             -F chat_id="${CHAT}" \
             -F document=@"jarvis-release.apk" \
             -F caption="${CAPTION}" || true
+
+  emulator:
+    name: Install and open the release APK
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-release-apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, launch and screenshot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 1800
+          script: |
+            set -e
+            adb wait-for-device
+            mkdir -p shots
+            adb install -r jarvis-release.apk
+            adb shell monkey -p com.jarvis.mobile -c android.intent.category.LAUNCHER 1
+            sleep 15
+            adb exec-out screencap -p > shots/jarvis-home.png
+            adb shell pidof com.jarvis.mobile || { echo "NOT RUNNING"; exit 1; }
+            if adb logcat -d | grep -q "FATAL EXCEPTION"; then adb logcat -d | tail -80; exit 1; fi
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-screenshots
+          path: shots/
+          if-no-files-found: warn
