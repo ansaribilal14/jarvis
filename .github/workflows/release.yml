@@ -109,8 +109,10 @@ jobs:
   emulator:
     name: Install and open the release APK
     needs: build-release
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The APK ships arm64-v8a native code only, so an x86_64 runner cannot install it
+    # (INSTALL_FAILED_NO_MATCHING_ABIS). An Apple-silicon runner runs the real artifact.
+    runs-on: macos-14
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -130,7 +132,7 @@ jobs:
         with:
           api-level: 30
           target: default
-          arch: x86_64
+          arch: arm64-v8a
           disable-animations: true
           emulator-boot-timeout: 1800
           script: |
